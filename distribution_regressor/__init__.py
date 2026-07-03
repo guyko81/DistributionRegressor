@@ -10,7 +10,7 @@ original boosted implementations) are kept for reference in the top-level
 ``alternatives/`` directory and are not part of the installed package.
 """
 
-from .distribution_regressor_CDF import DistributionRegressorCDF as DistributionRegressor
+from .regressor import DistributionRegressor
 
 __version__ = "2.1.1"
 __all__ = ["DistributionRegressor"]

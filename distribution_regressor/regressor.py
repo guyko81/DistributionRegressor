@@ -18,7 +18,7 @@ from scipy.ndimage import gaussian_filter1d
 from sklearn.model_selection import KFold
 
 
-class DistributionRegressorCDF(BaseEstimator, RegressorMixin):
+class DistributionRegressor(BaseEstimator, RegressorMixin):
     """
     Predicts probability distributions by learning the conditional CDF
     F(τ|x) = P(Y ≤ τ | X = x) with a single LightGBM model trained on
