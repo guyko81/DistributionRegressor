@@ -499,6 +499,11 @@ class DistributionRegressor(BaseEstimator, RegressorMixin):
         rows = np.arange(len(grids))[:, None]
         quantiles = grids[rows, indices]
 
+        # If the predicted CDF saturates below q (no crossing), argmax
+        # returns 0 (the grid minimum); fall back to the top of the grid.
+        has_crossing = mask.any(axis=2)
+        quantiles = np.where(has_crossing, quantiles, grids[:, [-1]])
+
         if self.base_model_ is not None:
             base_pred = self.base_model_.predict(self._to_dataframe(X))
             quantiles = quantiles + base_pred[:, None]

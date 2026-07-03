@@ -180,3 +180,172 @@ def test_pandas_input(data):
     m = DistributionRegressor(n_bins=20, n_estimators=20, random_state=0)
     m.fit(df_train, y_train)
     assert m.predict(df_test).shape == (len(df_test),)
+
+
+# =========================================================================== #
+# Statistical / mathematical correctness
+#
+# These go beyond structural validity: they check that the estimated
+# distribution recovers known quantities of the data-generating process
+# (moments, calibration, multimodality) on well-specified problems.
+# =========================================================================== #
+
+@pytest.fixture(scope="module")
+def gaussian():
+    """Well-specified homoscedastic Gaussian: y = f(x) + N(0, sigma)."""
+    rng = np.random.default_rng(1)
+    sigma = 1.0
+    n = 2500
+    X = rng.uniform(-2.0, 2.0, size=(n, 2))
+    mean_fn = 1.5 * X[:, 0] - 1.0 * X[:, 1]
+    y = mean_fn + sigma * rng.standard_normal(n)
+    ntr = 1700
+    m = DistributionRegressor(n_bins=50, n_estimators=150,
+                              learning_rate=0.1, random_state=0)
+    m.fit(X[:ntr], y[:ntr])
+    return {
+        "model": m, "sigma": sigma,
+        "X_test": X[ntr:], "y_test": y[ntr:], "mean_test": mean_fn[ntr:],
+    }
+
+
+def test_recovers_conditional_mean(gaussian):
+    """E[Y|X] should track the true mean function f(x)."""
+    g = gaussian
+    pred_mean = g["model"].predict_mean(g["X_test"])
+    corr = np.corrcoef(pred_mean, g["mean_test"])[0, 1]
+    rmse = np.sqrt(np.mean((pred_mean - g["mean_test"]) ** 2))
+    assert corr > 0.9
+    assert rmse < 0.5 * g["sigma"]  # well below the irreducible noise level
+
+
+def test_recovers_noise_scale(gaussian):
+    """Predicted std should recover the true (constant) noise sigma."""
+    g = gaussian
+    std = g["model"].predict_std(g["X_test"])
+    median_std = np.median(std)
+    assert 0.65 * g["sigma"] <= median_std <= 1.5 * g["sigma"]
+
+
+def test_mean_equals_median_for_symmetric_noise(gaussian):
+    """Gaussian noise is symmetric, so mean ~= median per sample."""
+    g = gaussian
+    mean = g["model"].predict_mean(g["X_test"])
+    median = g["model"].predict_quantile(g["X_test"], 0.5)
+    assert np.median(np.abs(mean - median)) < 0.35 * g["sigma"]
+
+
+def test_probability_integral_transform_is_uniform(gaussian):
+    """
+    PIT: for a well-specified model, U = F(Y|X) ~ Uniform(0, 1).
+    Check both the mean (~0.5) and level-wise coverage P(U <= q) ~ q.
+    """
+    g = gaussian
+    u = g["model"].cdf(g["X_test"], g["y_test"])
+    assert 0.42 <= u.mean() <= 0.58
+    for q in (0.25, 0.5, 0.75):
+        empirical = np.mean(u <= q)
+        assert abs(empirical - q) < 0.1
+
+
+def test_interval_coverage_across_levels(gaussian):
+    """Nominal central intervals should be approximately calibrated."""
+    g = gaussian
+    for confidence in (0.5, 0.8, 0.95):
+        lo, hi = g["model"].predict_interval(g["X_test"], confidence=confidence).T
+        coverage = np.mean((g["y_test"] >= lo) & (g["y_test"] <= hi))
+        assert abs(coverage - confidence) < 0.12
+
+
+@pytest.fixture(scope="module")
+def heteroscedastic():
+    """Zero-mean target whose noise scale depends strongly on |x0|."""
+    rng = np.random.default_rng(3)
+    n = 2500
+    X = rng.uniform(-2.0, 2.0, size=(n, 2))  # x1 is an irrelevant feature
+    scale = 0.4 + 1.8 * np.abs(X[:, 0])
+    y = scale * rng.standard_normal(n)
+    ntr = 1800
+    m = DistributionRegressor(n_bins=50, n_estimators=150,
+                              learning_rate=0.1, random_state=0)
+    m.fit(X[:ntr], y[:ntr])
+    return {"model": m, "X_test": X[ntr:], "scale_test": scale[ntr:]}
+
+
+def test_input_dependent_uncertainty(heteroscedastic):
+    """
+    Predicted std should track the true input-dependent noise scale sigma(x),
+    i.e. the model captures heteroscedasticity rather than a global variance.
+    """
+    h = heteroscedastic
+    std = h["model"].predict_std(h["X_test"])
+    corr = np.corrcoef(std, h["scale_test"])[0, 1]
+    assert corr > 0.4
+
+
+def test_pmf_is_normalized_derivative_of_cdf(model, data):
+    """
+    The PMF must be the (clamped, normalized) difference of the CDF, so its
+    cumulative sum equals the CDF rescaled to end at 1. This is an exact
+    internal-consistency identity, not a statistical estimate.
+    """
+    _, _, X_test, _ = data
+    _, pmf, _ = model.predict_distribution(X_test, cumulative=False)
+    _, cdf, _ = model.predict_distribution(X_test, cumulative=True)
+    cdf_normalized = cdf / cdf[:, [-1]]
+    np.testing.assert_allclose(np.cumsum(pmf, axis=1), cdf_normalized, atol=1e-6)
+
+
+def test_quantile_cdf_roundtrip(gaussian):
+    """cdf(quantile(q)) ~= q (inverse-function consistency, up to grid mass)."""
+    g = gaussian
+    for q in (0.2, 0.5, 0.8):
+        yq = g["model"].predict_quantile(g["X_test"], q)
+        u = g["model"].cdf(g["X_test"], yq)
+        # quantile snaps to a grid point and cdf() interpolates, so per-point
+        # values wobble by a bin's mass; the average round-trip must recover q.
+        assert abs(u.mean() - q) < 0.1
+
+
+@pytest.fixture(scope="module")
+def bimodal():
+    """Two well-separated modes at -3 and +3, independent of X."""
+    rng = np.random.default_rng(2)
+    n = 3000
+    X = rng.uniform(-1.0, 1.0, size=(n, 2))
+    component = rng.integers(0, 2, size=n)  # 0 -> -3, 1 -> +3
+    centers = np.where(component == 1, 3.0, -3.0)
+    y = centers + 0.6 * rng.standard_normal(n)
+    ntr = 2200
+    m = DistributionRegressor(n_bins=60, n_estimators=120,
+                              learning_rate=0.1, random_state=0)
+    m.fit(X[:ntr], y[:ntr])
+    return {"model": m, "X_test": X[ntr:]}
+
+
+def _avg_density_at(model, X, value):
+    """Average predicted density evaluated at a fixed target value."""
+    return np.mean(model.pdf(X, np.full(len(X), value)))
+
+
+def test_recovers_bimodal_shape(bimodal):
+    """Density at the two modes should clearly exceed the density at the trough."""
+    m, X = bimodal["model"], bimodal["X_test"]
+    d_left = _avg_density_at(m, X, -3.0)
+    d_mid = _avg_density_at(m, X, 0.0)
+    d_right = _avg_density_at(m, X, 3.0)
+    assert d_left > 1.2 * d_mid
+    assert d_right > 1.2 * d_mid
+
+
+def test_mode_lands_on_a_peak_not_the_mean(bimodal):
+    """
+    predict_mode should sit on one of the peaks (|mode| ~ 3), while the mean
+    collapses toward the (empty) center ~0 -- illustrating why a point
+    estimate is inadequate for multimodal targets.
+    """
+    m, X = bimodal["model"], bimodal["X_test"]
+    modes = m.predict_mode(X)
+    means = m.predict_mean(X)
+    assert np.mean(np.abs(modes) > 1.5) > 0.8      # most modes out on the peaks
+    assert abs(np.mean(means)) < 0.6               # mean pulled to the center

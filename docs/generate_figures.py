@@ -11,6 +11,11 @@ Produces PNGs in docs/img/:
   - baseline_comparison.png   (calibration + RMSE)
   - baseline_multimodal.png   (direct vs baseline on California Housing)
   - mc_comparison.png         (full grid vs MC)
+  - prop_valid_distribution.png (monotone CDF -> normalized PMF)
+  - prop_mean_recovery.png      (predicted vs true conditional mean)
+  - prop_calibration.png        (interval coverage vs nominal)
+  - prop_heteroscedastic.png    (predicted std per noise regime)
+  - prop_multimodal.png         (bimodal density: mode vs mean)
 """
 
 import sys
@@ -425,6 +430,163 @@ def fig_mc_comparison():
 
 
 # ===================================================================
+# 7. STATISTICAL PROPERTIES (synthetic data with known ground truth)
+# ===================================================================
+def fig_statistical_properties():
+    """One figure per documented property, saved as prop_*.png."""
+    print("Generating statistical-property figures (prop_*.png) ...")
+    # Each section gets its own generator so edits to one figure can never
+    # shift the random data of another.
+    rng = np.random.default_rng(1)
+
+    # --- Gaussian problem: y = f(x) + N(0, sigma) ---
+    sigma = 1.0
+    n = 3800
+    Xg = rng.uniform(-2, 2, size=(n, 2))
+    mean_fn = 1.5 * Xg[:, 0] - 1.0 * Xg[:, 1]
+    yg = mean_fn + sigma * rng.standard_normal(n)
+    ntr = 3000
+    mg = DistributionRegressor(n_bins=50, n_estimators=200, learning_rate=0.08,
+                               random_state=0)
+    mg.fit(Xg[:ntr], yg[:ntr])
+    Xte, yte = Xg[ntr:], yg[ntr:]
+    mean_te = mean_fn[ntr:]
+    pred_mean = mg.predict_mean(Xte)
+
+    levels = np.arange(0.1, 1.0, 0.1)
+    coverage_raw = []
+    for lvl in levels:
+        iv = mg.predict_interval(Xte, confidence=lvl)
+        coverage_raw.append(((yte >= iv[:, 0]) & (yte <= iv[:, 1])).mean())
+
+    # (1) Valid distribution by construction: monotone CDF -> normalized PMF
+    grids_c, cdf, _ = mg.predict_distribution(Xte[:1], cumulative=True)
+    grids_p, pmf, _ = mg.predict_distribution(Xte[:1], cumulative=False)
+    fig, (axc, axp) = plt.subplots(1, 2, figsize=(11, 4.3))
+    axc.plot(grids_c[0], cdf[0], color=BLUE, linewidth=2)
+    axc.set_ylim(-0.02, 1.02)
+    axc.set_xlabel('y')
+    axc.set_ylabel('F(y|x)')
+    axc.set_title('Learned CDF  F($\\tau$|x)  -  monotone, in [0, 1]')
+    axp.fill_between(grids_p[0], pmf[0], alpha=0.3, color=BLUE)
+    axp.plot(grids_p[0], pmf[0], color=BLUE, linewidth=2)
+    axp.set_xlabel('y')
+    axp.set_ylabel('probability mass')
+    axp.set_title(f'Differenced PMF  -  non-negative, sums to {pmf[0].sum():.2f}')
+    plt.tight_layout()
+    plt.savefig(os.path.join(IMG_DIR, 'prop_valid_distribution.png'), dpi=150, bbox_inches='tight')
+    plt.close()
+
+    # (2) Recovers the conditional mean
+    fig, ax = plt.subplots(figsize=(6.5, 5))
+    ax.scatter(mean_te, pred_mean, s=10, alpha=0.3, color=BLUE)
+    lims = [min(mean_te.min(), pred_mean.min()), max(mean_te.max(), pred_mean.max())]
+    ax.plot(lims, lims, 'k--', alpha=0.5, label='y = x')
+    ax.set_xlabel('True conditional mean  f(x)')
+    ax.set_ylabel('Predicted mean  E[Y|X]')
+    ax.set_title('Recovers the conditional mean')
+    ax.legend(fontsize=9)
+    plt.tight_layout()
+    plt.savefig(os.path.join(IMG_DIR, 'prop_mean_recovery.png'), dpi=150, bbox_inches='tight')
+    plt.close()
+
+    # (3) Interval coverage vs nominal level (shown honestly: the raw model
+    # runs slightly below the diagonal; see Known Limitations)
+    fig, ax = plt.subplots(figsize=(5.8, 5.4))
+    ax.plot([0, 1], [0, 1], 'k--', alpha=0.5, label='Perfect')
+    ax.plot(levels, coverage_raw, 'o-', color=BLUE, linewidth=2.2, markersize=6,
+            label='DistributionRegressor')
+    ax.set_xlabel('Nominal coverage')
+    ax.set_ylabel('Empirical coverage')
+    ax.set_title('Interval coverage')
+    ax.legend(fontsize=9)
+    ax.set_xlim(0, 1)
+    ax.set_ylim(0, 1)
+    ax.set_aspect('equal')
+    plt.tight_layout()
+    plt.savefig(os.path.join(IMG_DIR, 'prop_calibration.png'), dpi=150, bbox_inches='tight')
+    plt.close()
+
+    # (4) Heteroscedasticity: smooth input-dependent noise sigma(x).
+    # Scatter of per-sample predicted std against the true sigma(x), with a
+    # bucketed (quantile-binned) average overlaid. The deviations from y = x
+    # at both ends are real and documented in Known Limitations - shown,
+    # not hidden.
+    rng = np.random.default_rng(2)
+    nh = 6000
+    Xh = rng.uniform(-2, 2, size=(nh, 2))
+    scale = 0.5 + 1.0 * np.abs(Xh[:, 0])
+    yh = scale * rng.standard_normal(nh)
+    ntrh = 4500
+    mh = DistributionRegressor(n_bins=150, n_estimators=300, learning_rate=0.05,
+                               subsample=0.8, random_state=0)
+    mh.fit(Xh[:ntrh], yh[:ntrh])
+    std_pred = mh.predict_std(Xh[ntrh:])
+    scale_te = scale[ntrh:]
+    r = np.corrcoef(scale_te, std_pred)[0, 1]
+
+    # bucketed averages: mean of true sigma and of predicted std per bucket
+    nbin = 12
+    edges = np.quantile(scale_te, np.linspace(0, 1, nbin + 1))
+    bin_true, bin_pred = [], []
+    for i in range(nbin):
+        upper = scale_te <= edges[i + 1] if i == nbin - 1 else scale_te < edges[i + 1]
+        msk = (scale_te >= edges[i]) & upper
+        if msk.sum() > 0:
+            bin_true.append(scale_te[msk].mean())
+            bin_pred.append(std_pred[msk].mean())
+
+    fig, ax = plt.subplots(figsize=(6.8, 5.4))
+    ax.scatter(scale_te, std_pred, s=9, alpha=0.15, color=GREEN)
+    lims = [0, max(scale_te.max(), std_pred.max()) * 1.05]
+    ax.plot(lims, lims, 'k--', alpha=0.5, label='y = x')
+    ax.plot(bin_true, bin_pred, 'o-', color='#0f766e', linewidth=2.2,
+            markersize=6, label=f'bucketed average  (r = {r:.2f})')
+    ax.set_xlabel('True noise scale  $\\sigma(x)$')
+    ax.set_ylabel('Predicted std')
+    ax.set_title('Predicted uncertainty tracks the noise scale')
+    ax.set_xlim(lims)
+    ax.set_ylim(lims)
+    ax.legend(fontsize=9, loc='upper left')
+    plt.tight_layout()
+    plt.savefig(os.path.join(IMG_DIR, 'prop_heteroscedastic.png'), dpi=150, bbox_inches='tight')
+    plt.close()
+
+    # (5) Multimodal: two separated modes at -3 and +3
+    rng = np.random.default_rng(3)
+    nb = 3500
+    Xb = rng.uniform(-1, 1, size=(nb, 2))
+    comp = rng.integers(0, 2, size=nb)
+    centers = np.where(comp == 1, 3.0, -3.0)
+    yb = centers + 0.6 * rng.standard_normal(nb)
+    ntrb = 2500
+    mb = DistributionRegressor(n_bins=70, n_estimators=200, learning_rate=0.08,
+                               random_state=0)
+    mb.fit(Xb[:ntrb], yb[:ntrb])
+    mb.set_output_smoothing(output_smoothing=1)
+    grids, dists, _ = mb.predict_distribution(Xb[ntrb:ntrb + 1])
+    g, density = plot_density(None, grids, dists)
+    mode_val = mb.predict_mode(Xb[ntrb:ntrb + 1])[0]
+    mean_val = mb.predict_mean(Xb[ntrb:ntrb + 1])[0]
+    mb.set_output_smoothing(output_smoothing=0)
+
+    fig, ax = plt.subplots(figsize=(7.5, 5))
+    ax.hist(yb, bins=60, density=True, color='0.85', label='Data')
+    ax.fill_between(g, density, alpha=0.3, color=BLUE)
+    ax.plot(g, density, color=BLUE, linewidth=2, label='Predicted density')
+    ax.axvline(mode_val, color=GREEN, linewidth=2, label=f'mode = {mode_val:.1f}')
+    ax.axvline(mean_val, color=RED, linestyle='--', linewidth=2,
+               label=f'mean = {mean_val:.1f}')
+    ax.set_xlabel('y')
+    ax.set_ylabel('Density')
+    ax.set_title('Multimodal: mode on a peak, mean in the trough')
+    ax.legend(fontsize=8)
+    plt.tight_layout()
+    plt.savefig(os.path.join(IMG_DIR, 'prop_multimodal.png'), dpi=150, bbox_inches='tight')
+    plt.close()
+
+
+# ===================================================================
 # MAIN
 # ===================================================================
 if __name__ == '__main__':
@@ -449,6 +611,7 @@ if __name__ == '__main__':
     fig_mc_comparison()
     fig_california_ngboost()
     fig_baseline_multimodal()
+    fig_statistical_properties()
 
     print("=" * 60)
     print(f"All figures saved to {IMG_DIR}")

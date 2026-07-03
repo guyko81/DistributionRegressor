@@ -490,6 +490,7 @@
     <a onclick="showPage('install')">Install</a>
     <a onclick="showPage('guide')">Guide</a>
     <a onclick="showPage('api')">API</a>
+    <a onclick="showPage('properties')">Properties</a>
     <a onclick="showPage('examples')">Examples</a>
     <a onclick="showPage('options')">Advanced Options</a>
   </div>
@@ -979,6 +980,147 @@ model.<span class="fn">set_output_smoothing</span>(output_smoothing=<span class=
   year   = {2025},
   url    = {https://github.com/guyko81/DistributionRegressor}
 }</pre>
+    </div>
+  </section>
+
+  <footer>
+    <div class="container">
+      <p>
+        <a href="https://github.com/guyko81/DistributionRegressor">GitHub</a> &nbsp;&middot;&nbsp;
+        <a href="https://pypi.org/project/distribution-regressor/">PyPI</a> &nbsp;&middot;&nbsp;
+        MIT License
+      </p>
+      <p style="margin-top: 8px;">Gabor Gulyas &copy; 2025</p>
+    </div>
+  </footer>
+</div>
+
+<!-- ══════════════════════════════════════════════════════════════════
+     PAGE: STATISTICAL PROPERTIES
+     ══════════════════════════════════════════════════════════════════ -->
+<div id="page-properties" class="page">
+
+  <section class="section-padding">
+    <div class="container">
+      <h2>Statistical Properties</h2>
+      <p class="section-lead">
+        The predicted distribution is designed to be <em>valid</em> and <em>calibrated</em>, not just a
+        collection of point summaries. Each property below is verified by the automated test suite on
+        data with a known ground-truth distribution &mdash; and the Known Limitations at the bottom are
+        measured on the same setups.
+      </p>
+
+      <h3>Valid distribution by construction</h3>
+      <div class="api-method">
+        <div class="signature">non-decreasing CDF &rarr; non-negative PMF that sums to 1</div>
+        <div class="desc">The monotone constraint guarantees F(&tau;|x) is non-decreasing and bounded in
+          [0,&nbsp;1]. Differencing yields a non-negative PMF that sums to 1. The PMF is exactly the
+          normalized derivative of the CDF (<code>cumsum(PMF) == CDF</code>), and quantiles invert the CDF
+          consistently (<code>cdf(quantile(q)) &asymp; q</code>).</div>
+      </div>
+      <figure class="figure">
+        <img src="img/prop_valid_distribution.png" alt="Monotone learned CDF and the non-negative PMF obtained by differencing it">
+        <figcaption>The learned CDF is monotone and bounded in [0,&nbsp;1] (left); differencing it gives a
+          non-negative PMF that sums to 1 (right).</figcaption>
+      </figure>
+
+      <h3>Recovers conditional moments</h3>
+      <div class="api-method">
+        <div class="signature">y = f(x) + N(0, &sigma;)  &rArr;  predict_mean &asymp; f(x),  predict_std &asymp; &sigma;</div>
+        <div class="desc">On a well-specified Gaussian problem, <code>predict_mean</code> recovers the true
+          conditional mean E[Y|X] = f(x) and <code>predict_std</code> recovers the noise scale &sigma;.</div>
+      </div>
+      <figure class="figure">
+        <img src="img/prop_mean_recovery.png" alt="Predicted mean vs true conditional mean, clustered on the diagonal">
+        <figcaption>Predicted mean vs. the true conditional mean f(x) on held-out data &mdash; points cluster
+          on the diagonal.</figcaption>
+      </figure>
+
+      <h3>Calibrated uncertainty</h3>
+      <div class="api-method">
+        <div class="signature">U = F(Y|X) &sim; Uniform(0, 1)   (Probability Integral Transform)</div>
+        <div class="desc">For a well-specified model the PIT is approximately uniform, so intervals from
+          <code>predict_interval</code> have empirical coverage close to the nominal level (verified at
+          50&nbsp;/&nbsp;80&nbsp;/&nbsp;95%). The raw model runs a few points below nominal &mdash; see
+          Known Limitations.</div>
+      </div>
+      <figure class="figure">
+        <img src="img/prop_calibration.png" alt="Reliability diagram: empirical coverage vs nominal coverage near the diagonal">
+        <figcaption>Empirical vs. nominal interval coverage tracks the diagonal, sitting slightly below it
+          &mdash; the mild overconfidence documented under Known Limitations.</figcaption>
+      </figure>
+
+      <h3>Captures heteroscedasticity</h3>
+      <div class="api-method">
+        <div class="signature">input-dependent noise &sigma;(x)  &rArr;  predict_std tracks &sigma;(x)</div>
+        <div class="desc">When the spread of Y varies with the inputs, <code>predict_std</code> follows the
+          local &sigma;(x) rather than reporting a single global variance.</div>
+      </div>
+      <figure class="figure">
+        <img src="img/prop_heteroscedastic.png" alt="Scatter of predicted std vs true noise scale sigma(x) with a bucketed average tracking the diagonal">
+        <figcaption>Per-sample predicted std vs. the true noise scale &sigma;(x) = 0.5 + |x|, with the
+          bucketed average overlaid (r = 0.96): predicted uncertainty rises steadily with the local noise
+          level and tracks the diagonal through the mid-range. The floor at small &sigma; (tail-mass
+          inflation) and the shrinkage at the largest &sigma; (smoothing near the feature-range boundary)
+          are the two effects described under Known Limitations &mdash; shown, not hidden.</figcaption>
+      </figure>
+
+      <h3>Handles multimodal targets</h3>
+      <div class="api-method">
+        <div class="signature">two separated modes  &rArr;  predict_mode on a peak, predict_mean in the trough</div>
+        <div class="desc">For a target with two well-separated modes, the predicted density reproduces both
+          peaks. <code>predict_mode</code> lands on a peak while <code>predict_mean</code> collapses toward the
+          empty center &mdash; illustrating why a point estimate is inadequate and a full distribution is
+          needed.</div>
+      </div>
+      <figure class="figure">
+        <img src="img/prop_multimodal.png" alt="Predicted bimodal density over the data histogram, with mode on a peak and mean in the trough">
+        <figcaption>Predicted density (blue) over the data histogram for a bimodal target. The mode lands on a
+          peak while the mean falls in the empty trough between the modes.</figcaption>
+      </figure>
+
+      <h3>Known limitations</h3>
+      <p class="section-lead" style="font-size: 0.95rem;">
+        Measured on the same synthetic ground-truth setups as the properties above. Know these before
+        relying on the model in production.
+      </p>
+      <div class="api-method">
+        <div class="signature">predict_std is inflated when the local noise is small</div>
+        <div class="desc">The predicted CDF carries a small probability floor far from the bulk of the
+          distribution (tail predictions do not fully saturate to 0/1), and the second moment is quadratic
+          in distance &mdash; so a few percent of far-away mass can dominate the true variance when
+          &sigma; is small. Measured: +60% at &sigma; = 0.5 vs &asymp;0% at &sigma; = 1.25 and &minus;8%
+          at &sigma; = 2.5 in the regime benchmark above.</div>
+      </div>
+      <div class="api-method">
+        <div class="signature">Intervals are slightly overconfident, worsening with n_estimators</div>
+        <div class="desc">Boosting sharpens the CDF around training observations, so empirical interval
+          coverage runs a few points below nominal and the gap <em>grows with</em> more trees (measured:
+          ~0.74 empirical at 0.80 nominal with 200 trees; ~0.67 with 600). Validate coverage on held-out
+          data when choosing <code>n_estimators</code> &mdash; more trees improve point accuracy but can
+          degrade coverage.</div>
+      </div>
+      <div class="api-method">
+        <div class="signature">Smooth noise gradients &amp; feature-space boundaries</div>
+        <div class="desc">When the noise scale varies steeply and continuously with a feature, predicted
+          uncertainty is smoothed like any tree-model prediction: overestimated in low-noise regions,
+          underestimated near the high-noise boundary of the feature range (measured &plusmn;0.4 bias at the
+          extremes of &sigma;(x) = 0.5 + |x|). The regime chart above uses separable regimes precisely
+          because trees can split them exactly; steep continuous gradients are harder.</div>
+      </div>
+      <div class="api-method">
+        <div class="signature">Mixture weights wobble on irrelevant features</div>
+        <div class="desc">For multimodal targets, per-sample mixture weights vary with spurious feature
+          splits: in the bimodal benchmark ~25% of samples had weights imbalanced enough to pull the
+          predicted mean beyond &plusmn;1 (true mean 0). Mode and density shape stay correct; per-sample
+          means of multimodal targets are inherently noisy.</div>
+      </div>
+
+      <div class="highlight-box" style="margin-top: 28px;">
+        <strong>Verified by tests.</strong> These properties are checked in <code>tests/</code> on synthetic
+        data with known ground truth. Run the suite with <code>pip install -e ".[dev]"</code> then
+        <code>pytest</code> (add <code>--cov=distribution_regressor</code> for coverage).
+      </div>
     </div>
   </section>
 
