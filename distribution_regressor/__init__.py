@@ -12,5 +12,5 @@ original boosted implementations) are kept for reference in the top-level
 
 from .regressor import DistributionRegressor
 
-__version__ = "2.1.1"
+__version__ = "2.2.0"
 __all__ = ["DistributionRegressor"]

@@ -347,8 +347,8 @@ class DistributionRegressor(BaseEstimator, RegressorMixin):
                 within_tol = dists[np.arange(n_samples), closest_idx] <= atol
                 rows = np.arange(n_samples)[within_tol]
                 cols = closest_idx[within_tol]
-                prev_cols = np.maximum(cols - 1, 0)
-                jumps = np.maximum(cdf_matrix[rows, cols] - cdf_matrix[rows, prev_cols], 0.0)
+                prev_vals = np.where(cols > 0, cdf_matrix[rows, np.maximum(cols - 1, 0)], 0.0)
+                jumps = np.maximum(cdf_matrix[rows, cols] - prev_vals, 0.0)
                 atom_jumps[atom_val] = (rows, cols, jumps)
 
                 # Remove jumps before smoothing (flatten CDF at atoms)

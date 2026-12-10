@@ -349,3 +349,103 @@ def test_mode_lands_on_a_peak_not_the_mean(bimodal):
     means = m.predict_mean(X)
     assert np.mean(np.abs(modes) > 1.5) > 0.8      # most modes out on the peaks
     assert abs(np.mean(means)) < 0.6               # mean pulled to the center
+
+
+# --------------------------------------------------------------------------- #
+# Production modes: OOF residual base model, Monte Carlo resampling,
+# atom-preserving CDF smoothing, sample weights, and parameter validation
+# --------------------------------------------------------------------------- #
+
+def test_use_base_model_residual_mode(data):
+    """Residual mode (use_base_model=True) must produce valid PMFs and accurate means."""
+    X_train, y_train, X_test, y_test = data
+    m = DistributionRegressor(
+        n_bins=30, n_estimators=40, use_base_model=True, random_state=0
+    )
+    m.fit(X_train, y_train)
+    grids, pmf, offsets = m.predict_distribution(X_test)
+    assert grids.shape == (len(X_test), 30)
+    assert np.all(pmf >= -1e-9)
+    np.testing.assert_allclose(pmf.sum(axis=1), 1.0, atol=1e-6)
+    assert np.any(offsets != 0.0)
+    corr = np.corrcoef(m.predict_mean(X_test), y_test)[0, 1]
+    assert corr > 0.6
+
+
+def test_monte_carlo_training_and_resampling(data):
+    """Monte Carlo threshold sampling with periodic resampling yields valid distributions."""
+    X_train, y_train, X_test, y_test = data
+    m = DistributionRegressor(
+        n_bins=30,
+        n_estimators=50,
+        monte_carlo_training=True,
+        mc_samples=5,
+        mc_resample_freq=25,
+        random_state=0,
+    )
+    m.fit(X_train, y_train)
+    _, pmf, _ = m.predict_distribution(X_test)
+    assert np.all(pmf >= -1e-9)
+    np.testing.assert_allclose(pmf.sum(axis=1), 1.0, atol=1e-6)
+    corr = np.corrcoef(m.predict_mean(X_test), y_test)[0, 1]
+    assert corr > 0.5
+
+
+def test_output_smoothing_preserves_discrete_atom():
+    """Atom-preserving Gaussian CDF smoothing retains an interior discrete point mass at y=0."""
+    rng = np.random.default_rng(7)
+    n = 1200
+    X = rng.uniform(-1.0, 1.0, size=(n, 2))
+    is_zero = rng.random(n) < 0.45
+    y = np.where(is_zero, 0.0, np.clip(0.5 * X[:, 0] + rng.normal(0.0, 1.5, size=n), -4.0, 4.0))
+    # Anchor endpoints to [-4.0, 4.0] so y=0.0 lands exactly on grid index 20 (with n_bins=41)
+    y[0], y[1] = -4.0, 4.0
+    X_tr, y_tr, X_te = X[:900], y[:900], X[900:]
+
+    m = DistributionRegressor(n_bins=41, n_estimators=60, random_state=0)
+    m.fit(X_tr, y_tr)
+
+    grids, pmf_raw, _ = m.predict_distribution(X_te)
+    atom_col = int(np.argmin(np.abs(grids[0] - 0.0)))
+    assert abs(grids[0, atom_col] - 0.0) < 1e-12
+
+    m.set_output_smoothing(output_smoothing=2.5, atom_values=0.0)
+    _, pmf_atom, _ = m.predict_distribution(X_te)
+    m.set_output_smoothing(output_smoothing=2.5, atom_values=None)
+    _, pmf_no_atom, _ = m.predict_distribution(X_te)
+
+    assert np.all(pmf_atom >= -1e-9)
+    np.testing.assert_allclose(pmf_atom.sum(axis=1), 1.0, atol=1e-6)
+    # Preserving the atom at 0.0 keeps substantially more mass at the atom bin than blind smoothing
+    assert pmf_atom[:, atom_col].mean() > 1.5 * pmf_no_atom[:, atom_col].mean()
+    assert abs(pmf_atom[:, atom_col].mean() - pmf_raw[:, atom_col].mean()) < abs(
+        pmf_no_atom[:, atom_col].mean() - pmf_raw[:, atom_col].mean()
+    )
+
+
+def test_sample_weight_support(data):
+    """Passing sample_weight should succeed and return valid distributions."""
+    X_train, y_train, X_test, _ = data
+    weights = np.linspace(0.5, 2.0, len(y_train))
+    m = DistributionRegressor(n_bins=20, n_estimators=25, random_state=0)
+    m.fit(X_train, y_train, sample_weight=weights)
+    _, pmf, _ = m.predict_distribution(X_test)
+    assert np.all(pmf >= -1e-9)
+    np.testing.assert_allclose(pmf.sum(axis=1), 1.0, atol=1e-6)
+
+
+def test_ppf_matches_predict_quantile(model, data):
+    _, _, X_test, _ = data
+    np.testing.assert_allclose(
+        model.ppf(X_test, [0.1, 0.5, 0.9]),
+        model.predict_quantile(X_test, [0.1, 0.5, 0.9]),
+    )
+
+
+def test_invalid_n_bins_raises(data):
+    X_train, y_train, _, _ = data
+    with pytest.raises(ValueError, match="n_bins"):
+        DistributionRegressor(n_bins=1).fit(X_train, y_train)
+
+
+

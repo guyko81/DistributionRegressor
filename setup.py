@@ -5,14 +5,14 @@ with open("README.md", "r", encoding="utf-8") as fh:
 
 setup(
     name="distribution-regressor",
-    version="2.1.1",
+    version="2.2.0",
     author="Gabor Gulyas",
     author_email="",
     description="Nonparametric distributional regression using LightGBM",
     long_description=long_description,
     long_description_content_type="text/markdown",
     url="https://github.com/guyko81/DistributionRegressor",
-    packages=find_packages(),
+    packages=find_packages(include=["distribution_regressor", "distribution_regressor.*"]),
     classifiers=[
         "Development Status :: 4 - Beta",
         "Intended Audience :: Science/Research",

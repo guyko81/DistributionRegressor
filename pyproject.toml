@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "distribution-regressor"
-version = "2.1.1"
+version = "2.2.0"
 description = "Nonparametric distributional regression using LightGBM"
 readme = "README.md"
 requires-python = ">=3.8"
@@ -50,3 +50,6 @@ Homepage = "https://github.com/guyko81/DistributionRegressor"
 Documentation = "https://guyko81.github.io/DistributionRegressor/"
 Repository = "https://github.com/guyko81/DistributionRegressor"
 "Bug Tracker" = "https://github.com/guyko81/DistributionRegressor/issues"
+
+[tool.setuptools.packages.find]
+include = ["distribution_regressor*"]
