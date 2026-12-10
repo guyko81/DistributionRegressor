@@ -33,7 +33,7 @@ distributional regression on tabular data using gradient-boosted decision
 trees. Built on LightGBM [@ke2017lightgbm] and exposing a familiar
 scikit-learn-compatible estimator interface [@pedregosa2011scikit], it predicts
 complete, coherent conditional probability distributions over continuous or
-mixed discrete–continuous targets while providing point summaries (mean, mode,
+mixed discrete-continuous targets while providing point summaries (mean, mode,
 arbitrary quantiles, prediction intervals, standard deviation) and
 `scipy.stats`-style distribution queries (`pdf`, `logpdf`, `cdf`, `ppf`, and
 negative log-likelihood `nll`).
@@ -94,10 +94,10 @@ guarantees (monotonicity, atom preservation, residual grids) out of the box.
 # Software design
 
 `DistributionRegressor` is structured around a single, auditable estimator
-class (`distribution_regressor.DistributionRegressor`) inheriting from
-`sklearn.base.BaseEstimator` and `RegressorMixin`, ensuring seamless
-interoperability with `clone`, `get_params`/`set_params`, pipelines, and
-cross-validation utilities. Four architectural choices define the library:
+class (`DistributionRegressor`) inheriting from `scikit-learn`'s `BaseEstimator`
+and `RegressorMixin`, ensuring seamless interoperability with `clone`,
+`get_params`/`set_params`, pipelines, and cross-validation utilities. Four
+architectural choices define the library:
 
 1. **Single-model monotone CDF learning:** Expanding $(x_i, \tau_j)$ with
    LightGBM's native `monotone_constraints` set to `+1` on the threshold column
@@ -125,7 +125,7 @@ cross-validation utilities. Four architectural choices define the library:
 4. **Atom-preserving Gaussian CDF smoothing (`output_smoothing`, `atom_values`):**
    Optional post-training Gaussian smoothing reduces discrete-grid staircase
    artifacts without retraining (`set_output_smoothing`). For mixed
-   discrete–continuous targets - such as zero-inflated insurance claims or
+   discrete-continuous targets - such as zero-inflated insurance claims or
    loss-given-default distributions with point masses at $0$ and $1$ - users can
    specify `atom_values`. The smoother temporarily subtracts the CDF step jump
    at each atom, smooths only the continuous component, and restores the exact
@@ -142,9 +142,8 @@ and discrete atom preservation).
 
 `DistributionRegressor` is distributed on the Python Package Index (PyPI) as
 `distribution-regressor` (currently `v2.2.0`), with over 11,800 cumulative
-downloads and public online documentation
-(`https://guyko81.github.io/DistributionRegressor/`) featuring worked notebooks
-and examples across public benchmarks (California Housing, Rossmann store
+downloads and [public online documentation](https://guyko81.github.io/DistributionRegressor/)
+featuring worked notebooks and examples across public benchmarks (California Housing, Rossmann store
 sales, income modelling, insurance claims, and credit loss-given-default). The
 package provides applied researchers, quantitative analysts, and data
 scientists with a low-friction, nonparametric baseline for tabular uncertainty
